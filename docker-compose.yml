@@ -4,7 +4,7 @@ services:
   # MySQL 服务
   db:
     image: mysql:8.0
-    container_name: netdisk_mysql  
+    container_name: netdisk_mysql
     restart: always
     environment:
       MYSQL_ROOT_PASSWORD: 1234  # root 用户密码
@@ -29,6 +29,16 @@ services:
     command: redis-server --appendonly yes # 开启数据持久化
 
   # MinIO 服务 
-  # minio:
-  #   image: minio/minio
-  #   ...
+  minio:
+    image: minio/minio:latest
+    container_name: netdisk_minio
+    restart: always
+    environment:
+      MINIO_ROOT_USER: admin          # MinIO 超级管理员账号
+      MINIO_ROOT_PASSWORD: admin1234  # MinIO 超级管理员密码 (注意：密码最少需要 8 位)
+    ports:
+      - "9000:9000"   # API 通信端口 (FastAPI 连这个)
+      - "9001:9001"   # Web 控制台端口 (浏览器连这个)
+    volumes:
+      - ./data/minio:/data            # 保持一致的数据目录结构
+    command: server /data --console-address ":9001" # 启动服务并指定控制台端口
