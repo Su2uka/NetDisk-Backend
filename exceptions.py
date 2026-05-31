@@ -100,7 +100,7 @@ class FolderNotFoundOrDeniedError(FileServiceError):
         )
 
 class FavoriteNotFoundError(FileServiceError):
-    """鐩爣鏂囦欢鏈湪鏀惰棌涓€?"""
+    """目标文件未在收藏中。"""
 
     def __init__(self) -> None:
         super().__init__(
@@ -167,7 +167,7 @@ class ShareAccessDeniedError(ShareServiceError):
 
 
 class ShareNotFoundError(ShareServiceError):
-    """鍒嗕韩璁板綍涓嶅瓨鍦ㄣ€?"""
+    """分享记录不存在。"""
 
     def __init__(self) -> None:
         super().__init__(
@@ -177,7 +177,7 @@ class ShareNotFoundError(ShareServiceError):
 
 
 class ShareOperationDeniedError(ShareServiceError):
-    """褰撳墠鐢ㄦ埛鏃犳潈鎿嶄綔璇ュ垎浜€?"""
+    """当前用户无权操作该分享。"""
 
     def __init__(self) -> None:
         super().__init__(

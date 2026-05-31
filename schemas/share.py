@@ -164,3 +164,9 @@ class ShareSaveRequest(BaseModel):
         if any(item <= 0 for item in normalized):
             raise ValueError("source_file_ids 必须为正整数列表")
         return normalized
+
+
+class ShareSaveData(BaseModel):
+    """一键转存响应数据。"""
+
+    saved_count: int

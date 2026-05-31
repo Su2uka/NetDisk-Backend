@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import logging
+import mimetypes
 
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import status
@@ -206,6 +207,7 @@ class MultipartService:
                     s3_client.create_multipart_upload,
                     Bucket=settings.MINIO_BUCKET,
                     Key=object_key,
+                    ContentType=mimetypes.guess_type(file_name)[0] or "application/octet-stream",
                 )
                 active_upload_id = str(create_resp["UploadId"])
                 created_new_upload_session = True

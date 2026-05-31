@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     MINIO_BUCKET: str = "aerodrive-bucket"
     MINIO_SECURE: bool = False
 
+    # 缩略图配置
+    THUMBNAIL_MAX_ORIGINAL_BYTES: int = 100 * 1024 * 1024
+
     # 回收站自动清理配置
     TRASH_AUTO_PURGE_ENABLED: bool = True
     TRASH_RETENTION_DAYS: int = 30

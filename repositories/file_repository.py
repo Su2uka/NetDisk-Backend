@@ -780,6 +780,86 @@ class FileRepository(BaseRepository[FileNode]):
         await db.refresh(file_node)
         return file_node
 
+    @staticmethod
+    def _escape_like_keyword(keyword: str) -> str:
+        return (
+            keyword.replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        )
+
+    def _search_condition(self, *, user_id: int, keyword: str, include_folders: bool):
+        pattern = f"%{self._escape_like_keyword(keyword.strip().lower())}%"
+        conditions = [
+            FileNode.user_id == user_id,
+            FileNode.is_deleted.is_(False),
+            func.lower(FileNode.name).like(pattern, escape="\\"),
+        ]
+        if not include_folders:
+            conditions.append(FileNode.is_folder.is_(False))
+        return conditions
+
+    async def count_search_nodes(
+        self,
+        db: AsyncSession,
+        *,
+        user_id: int,
+        keyword: str,
+        include_folders: bool = True,
+    ) -> int:
+        """统计当前用户关键词搜索命中的文件/文件夹数量。"""
+        result = await db.execute(
+            select(func.count(FileNode.id)).where(
+                *self._search_condition(
+                    user_id=user_id,
+                    keyword=keyword,
+                    include_folders=include_folders,
+                )
+            )
+        )
+        return int(result.scalar_one() or 0)
+
+    async def search_nodes(
+        self,
+        db: AsyncSession,
+        *,
+        user_id: int,
+        keyword: str,
+        include_folders: bool = True,
+        sort_by: Literal["name", "created_at", "updated_at", "size"] = "updated_at",
+        order: Literal["asc", "desc"] = "desc",
+        skip: int = 0,
+        limit: int | None = None,
+    ) -> list[FileNode]:
+        """按名称搜索当前用户未删除的文件/文件夹。"""
+        sort_columns = {
+            "name": FileNode.name,
+            "created_at": FileNode.created_at,
+            "updated_at": FileNode.updated_at,
+            "size": FileNode.size,
+        }
+        sort_column = sort_columns[sort_by]
+        sort_clause = sort_column.asc() if order == "asc" else sort_column.desc()
+
+        stmt = (
+            select(FileNode)
+            .where(
+                *self._search_condition(
+                    user_id=user_id,
+                    keyword=keyword,
+                    include_folders=include_folders,
+                )
+            )
+            .order_by(FileNode.is_folder.desc(), sort_clause, FileNode.id.asc())
+        )
+        if skip > 0:
+            stmt = stmt.offset(skip)
+        if limit is not None:
+            stmt = stmt.limit(limit)
+
+        result = await db.execute(stmt)
+        return list(result.scalars().all())
+
     async def list_children(
         self,
         db: AsyncSession,

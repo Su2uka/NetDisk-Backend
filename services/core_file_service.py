@@ -1,6 +1,7 @@
 """核心文件业务服务。"""
 
 from datetime import datetime, timedelta
+import mimetypes
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
@@ -32,11 +33,20 @@ from schemas.file import (
     FileByCategoryData,
     FileByCategoryItemData,
     FileDownloadUrlData,
+    FilePreviewUrlData,
+    FileSearchData,
+    FileSearchItemData,
     FolderPathData,
     FolderPathItemData,
 )
 
 settings = get_settings()
+
+PREVIEW_EXTENSIONS: dict[str, set[str]] = {
+    "image": {"jpg", "jpeg", "png", "gif", "bmp", "webp", "tiff"},
+    "video": {"mp4", "webm", "mov", "m4v"},
+    "audio": {"mp3", "wav", "flac", "aac", "ogg", "m4a"},
+}
 
 
 class CoreFileService:
@@ -56,6 +66,16 @@ class CoreFileService:
         encoded_utf8_filename = quote(filename, safe="")
         return (
             f"attachment; filename=\"{safe_ascii_filename}\"; "
+            f"filename*=UTF-8''{encoded_utf8_filename}"
+        )
+
+    @staticmethod
+    def _build_inline_content_disposition(filename: str) -> str:
+        ascii_filename = filename.encode("ascii", errors="ignore").decode("ascii") or "preview"
+        safe_ascii_filename = ascii_filename.replace('"', "")
+        encoded_utf8_filename = quote(filename, safe="")
+        return (
+            f"inline; filename=\"{safe_ascii_filename}\"; "
             f"filename*=UTF-8''{encoded_utf8_filename}"
         )
 
@@ -163,6 +183,62 @@ class CoreFileService:
                 )
                 for node in nodes
             ]
+        )
+
+    async def search_files(
+        self,
+        *,
+        db: AsyncSession,
+        current_user: User,
+        keyword: str,
+        include_folders: bool,
+        sort_by: Literal["name", "created_at", "updated_at", "size"] = "updated_at",
+        order: Literal["asc", "desc"] = "desc",
+        page: int = 1,
+        page_size: int = 20,
+    ) -> FileSearchData:
+        """按名称搜索当前用户未删除的文件/文件夹。"""
+        keyword_norm = keyword.strip()
+        if not keyword_norm:
+            return FileSearchData(files=[], has_more=False, total=0)
+
+        total = await self.repository.count_search_nodes(
+            db,
+            user_id=current_user.id,
+            keyword=keyword_norm,
+            include_folders=include_folders,
+        )
+        skip = (page - 1) * page_size
+        nodes = await self.repository.search_nodes(
+            db,
+            user_id=current_user.id,
+            keyword=keyword_norm,
+            include_folders=include_folders,
+            sort_by=sort_by,
+            order=order,
+            skip=skip,
+            limit=page_size,
+        )
+
+        def _fmt(dt: datetime | None) -> str:
+            return dt.strftime("%Y-%m-%d %H:%M:%S") if dt is not None else ""
+
+        return FileSearchData(
+            files=[
+                FileSearchItemData(
+                    id=node.id,
+                    name=node.name,
+                    parent_id=node.parent_id,
+                    is_folder=bool(node.is_folder),
+                    size=int(node.size or 0),
+                    ext=str(node.ext).lower() if node.ext else None,
+                    created_at=_fmt(node.created_at),
+                    updated_at=_fmt(node.updated_at),
+                )
+                for node in nodes
+            ],
+            has_more=skip + len(nodes) < total,
+            total=total,
         )
 
     async def upload_file(
@@ -286,6 +362,49 @@ class CoreFileService:
         except Exception as exc:
             raise FileTransactionFailedError() from exc
 
+    async def rename_file(
+        self,
+        *,
+        db: AsyncSession,
+        current_user: User,
+        file_id: int,
+        new_name: str,
+    ) -> FileNode:
+        """重命名文件/文件夹。"""
+        node = await self.repository.get_user_file_node_by_id(
+            db,
+            file_id=file_id,
+            user_id=current_user.id,
+        )
+        if node is None:
+            raise FileNotFoundOrDeniedError()
+
+        if node.name == new_name:
+            return node
+
+        final_name = await self.resolve_node_name_conflict(
+            db,
+            user_id=current_user.id,
+            parent_id=node.parent_id,
+            node_name=new_name,
+            is_folder=bool(node.is_folder),
+            exclude_node_id=file_id,
+        )
+
+        try:
+            await self.repository.update_node_name(
+                db,
+                user_id=current_user.id,
+                node_id=file_id,
+                name=final_name,
+            )
+            updated_node = await self.repository.get_user_file_node_by_id(
+                db, file_id=file_id, user_id=current_user.id
+            )
+            return updated_node
+        except Exception as exc:
+            raise FileTransactionFailedError() from exc
+
     async def get_folder_path(
         self,
         *,
@@ -405,6 +524,66 @@ class CoreFileService:
             raise DownloadUrlGenerateFailedError() from exc
 
         return FileDownloadUrlData(download_url=download_url)
+
+    async def get_preview_url(
+        self,
+        *,
+        db: AsyncSession,
+        current_user: User,
+        file_id: int,
+    ) -> FilePreviewUrlData:
+        """生成图片、视频、音频的临时预览直链。"""
+        node = await self.repository.get_user_file_node_by_id(
+            db,
+            file_id=file_id,
+            user_id=current_user.id,
+        )
+        if node is None:
+            raise FileNotFoundOrDeniedError()
+
+        if node.is_folder or not node.minio_obj_key:
+            raise FileServiceError(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail="仅支持预览图片、视频和音频文件",
+            )
+
+        ext = (node.ext or Path(node.name or "").suffix.lower().lstrip(".")).lower()
+        media_type = next(
+            (
+                item_type
+                for item_type, extensions in PREVIEW_EXTENSIONS.items()
+                if ext in extensions
+            ),
+            None,
+        )
+        if media_type is None:
+            raise FileServiceError(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail="仅支持预览图片、视频和音频文件",
+            )
+
+        mime_type = mimetypes.guess_type(node.name or "")[0] or f"{media_type}/{ext}"
+        response_headers = {
+            "response-content-disposition": self._build_inline_content_disposition(node.name or "preview"),
+            "response-content-type": mime_type,
+        }
+        try:
+            preview_url = await run_in_threadpool(
+                minio_client.presigned_get_object,
+                settings.MINIO_BUCKET,
+                node.minio_obj_key,
+                expires=timedelta(minutes=20),
+                response_headers=response_headers,
+            )
+        except Exception as exc:
+            raise DownloadUrlGenerateFailedError() from exc
+
+        return FilePreviewUrlData(
+            preview_url=preview_url,
+            media_type=media_type,
+            mime_type=mime_type,
+            file_name=node.name or "preview",
+        )
 
     async def get_download_tree(
         self,

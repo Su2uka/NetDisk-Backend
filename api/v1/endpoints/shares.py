@@ -18,6 +18,7 @@ from schemas.share import (
     ShareCreateData,
     ShareCreateRequest,
     ShareListData,
+    ShareSaveData,
     SharedFileListItem,
     ShareSaveRequest,
     ShareVerifyData,
@@ -176,13 +177,13 @@ async def list_shared_files(
     return ResponseSchema[list[SharedFileListItem]](code=200, message="获取成功", data=data)
 
 
-@router.post("/save", response_model=ResponseSchema[type(None)])
+@router.post("/save", response_model=ResponseSchema[ShareSaveData])
 async def save_shared_files_to_my_drive(
     request: ShareSaveRequest,
     x_share_token: str = Header(..., alias="X-Share-Token"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
-) -> ResponseSchema[type(None)]:
+) -> ResponseSchema[ShareSaveData]:
     """一键转存分享资源到当前用户网盘。"""
     try:
         saved_count = await share_service.save_to_my_drive(
@@ -195,8 +196,8 @@ async def save_shared_files_to_my_drive(
     except (ShareServiceError, FileServiceError) as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
-    return ResponseSchema[type(None)](
+    return ResponseSchema[ShareSaveData](
         code=200,
         message=f"成功保存 {saved_count} 个文件到您的网盘",
-        data=None,
+        data=ShareSaveData(saved_count=saved_count),
     )

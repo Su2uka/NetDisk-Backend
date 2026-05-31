@@ -153,6 +153,27 @@ class FileListData(BaseModel):
     total: int
 
 
+class FileSearchItemData(BaseModel):
+    """搜索结果中的单个文件/文件夹条目。"""
+
+    id: int
+    name: str
+    parent_id: int | None
+    is_folder: bool
+    size: int
+    ext: str | None
+    created_at: str
+    updated_at: str
+
+
+class FileSearchData(BaseModel):
+    """文件搜索响应数据。"""
+
+    files: list[FileSearchItemData]
+    has_more: bool
+    total: int
+
+
 class TrashListItemData(BaseModel):
     """回收站列表中的单个节点数据。"""
 
@@ -176,6 +197,15 @@ class FileDownloadUrlData(BaseModel):
 
     # 临时预签名直链（带过期时间），客户端应尽快使用。
     download_url: str
+
+
+class FilePreviewUrlData(BaseModel):
+    """文件预览链接响应数据。"""
+
+    preview_url: str
+    media_type: str
+    mime_type: str
+    file_name: str
 
 
 class DownloadTreeFileItemData(BaseModel):
@@ -258,3 +288,18 @@ class TrashRestoreAllData(BaseModel):
     top_level_count: int
     conflict_renamed_count: int
     fallback_to_root_count: int
+
+
+class FileRenameRequest(BaseModel):
+    """文件/文件夹重命名请求体。"""
+
+    name: str = Field(min_length=1, max_length=255)
+
+
+class FileRenameData(BaseModel):
+    """重命名成功后的返回数据。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str

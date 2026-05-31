@@ -13,6 +13,8 @@ from schemas.file import (
     DownloadTreeData,
     FileByCategoryData,
     FileDownloadUrlData,
+    FilePreviewUrlData,
+    FileSearchData,
     FolderPathData,
     MultipartAbortData,
     MultipartCompleteData,
@@ -54,6 +56,29 @@ class FileService:
             ext=ext,
         )
 
+    async def search_files(
+        self,
+        *,
+        db: AsyncSession,
+        current_user: User,
+        keyword: str,
+        include_folders: bool,
+        sort_by: Literal["name", "created_at", "updated_at", "size"] = "updated_at",
+        order: Literal["asc", "desc"] = "desc",
+        page: int = 1,
+        page_size: int = 20,
+    ) -> FileSearchData:
+        return await self.core.search_files(
+            db=db,
+            current_user=current_user,
+            keyword=keyword,
+            include_folders=include_folders,
+            sort_by=sort_by,
+            order=order,
+            page=page,
+            page_size=page_size,
+        )
+
     async def upload_file(
         self,
         *,
@@ -69,6 +94,21 @@ class FileService:
             file=file,
             parent_id=parent_id,
             file_hash=file_hash,
+        )
+
+    async def rename_file(
+        self,
+        *,
+        db: AsyncSession,
+        current_user: User,
+        file_id: int,
+        new_name: str,
+    ) -> FileNode:
+        return await self.core.rename_file(
+            db=db,
+            current_user=current_user,
+            file_id=file_id,
+            new_name=new_name,
         )
 
     async def init_multipart_upload(
@@ -255,6 +295,19 @@ class FileService:
         file_id: int,
     ) -> FileDownloadUrlData:
         return await self.core.get_download_url(
+            db=db,
+            current_user=current_user,
+            file_id=file_id,
+        )
+
+    async def get_preview_url(
+        self,
+        *,
+        db: AsyncSession,
+        current_user: User,
+        file_id: int,
+    ) -> FilePreviewUrlData:
+        return await self.core.get_preview_url(
             db=db,
             current_user=current_user,
             file_id=file_id,
