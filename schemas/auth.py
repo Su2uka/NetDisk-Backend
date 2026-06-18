@@ -27,3 +27,9 @@ class LogoutRequest(BaseModel):
     """退出登录请求体。"""
 
     refresh_token: str
+
+
+class LogoutData(BaseModel):
+    """退出登录响应数据。"""
+
+    success: bool

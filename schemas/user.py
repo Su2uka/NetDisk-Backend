@@ -9,6 +9,13 @@ class SendCodeRequest(BaseModel):
     email: EmailStr
 
 
+class SendCodeData(BaseModel):
+    """发送注册验证码响应数据。"""
+
+    email: EmailStr
+    expires_in: int
+
+
 class UserRegisterRequest(BaseModel):
     """用户注册请求。"""
 

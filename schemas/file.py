@@ -303,3 +303,5 @@ class FileRenameData(BaseModel):
 
     id: int
     name: str
+    is_folder: bool
+    ext: str | None = None

@@ -1,13 +1,12 @@
 """收藏相关接口。"""
 
-from typing import Literal
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.v1.dependencies import get_current_user
 from core.database import get_db
-from exceptions import FileServiceError
 from models.user import User
 from schemas import ResponseSchema
 from schemas.favorite import (
@@ -17,6 +16,7 @@ from schemas.favorite import (
     FavoriteFileData,
     FavoriteListData,
 )
+from schemas.query import FavoriteListQuery
 from services.favorite_service import favorite_service
 
 router = APIRouter(prefix="/favorites", tags=["收藏管理"])
@@ -24,10 +24,7 @@ router = APIRouter(prefix="/favorites", tags=["收藏管理"])
 
 @router.get("/list", response_model=ResponseSchema[FavoriteListData])
 async def list_favorites(
-    page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=50, ge=1),
-    sort_by: Literal["name", "created_at", "updated_at", "size"] = Query(default="created_at"),
-    order: Literal["asc", "desc"] = Query(default="desc"),
+    query: Annotated[FavoriteListQuery, Query()],
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[FavoriteListData]:
@@ -35,10 +32,10 @@ async def list_favorites(
     data = await favorite_service.list_favorites(
         db=db,
         current_user=current_user,
-        page=page,
-        page_size=page_size,
-        sort_by=sort_by,
-        order=order,
+        page=query.page,
+        page_size=query.page_size,
+        sort_by=query.sort_by,
+        order=query.order,
     )
     return ResponseSchema[FavoriteListData](code=200, message="获取收藏列表成功", data=data)
 
@@ -50,14 +47,11 @@ async def add_favorite(
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[FavoriteFileData]:
     """将指定文件或文件夹加入收藏。"""
-    try:
-        data, already_starred = await favorite_service.add_favorite(
-            db=db,
-            current_user=current_user,
-            file_id=request.file_id,
-        )
-    except FileServiceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    data, already_starred = await favorite_service.add_favorite(
+        db=db,
+        current_user=current_user,
+        file_id=request.file_id,
+    )
 
     message = "已在收藏中" if already_starred else "收藏成功"
     return ResponseSchema[FavoriteFileData](code=200, message=message, data=data)
@@ -70,14 +64,11 @@ async def remove_favorite(
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[FavoriteFileData]:
     """将指定文件或文件夹从收藏中移除。"""
-    try:
-        data = await favorite_service.remove_favorite(
-            db=db,
-            current_user=current_user,
-            file_id=file_id,
-        )
-    except FileServiceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    data = await favorite_service.remove_favorite(
+        db=db,
+        current_user=current_user,
+        file_id=file_id,
+    )
 
     return ResponseSchema[FavoriteFileData](code=200, message="已取消收藏", data=data)
 

@@ -1,6 +1,8 @@
 """回收站与生命周期管理接口。"""
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.v1.dependencies import get_current_user
@@ -14,28 +16,25 @@ from schemas.file import (
     TrashListData,
     TrashRestoreAllData,
 )
-from services.file_service import FileServiceError, file_service
+from schemas.query import TrashListQuery
+from services.file_service import file_service
 
-router = APIRouter(prefix="/api/v1/files", tags=["回收站管理"])
+router = APIRouter(prefix="/files", tags=["回收站管理"])
 
 
 @router.get("/trash", response_model=ResponseSchema[TrashListData])
 async def list_trash_files(
-    skip: int = Query(default=0, ge=0),
-    limit: int = Query(default=50, ge=1),
+    query: Annotated[TrashListQuery, Query()],
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[TrashListData]:
     """获取回收站列表（仅展示显式删除的顶层节点）。"""
-    try:
-        result = await file_service.list_trash_files(
-            db=db,
-            current_user=current_user,
-            skip=skip,
-            limit=limit,
-        )
-    except FileServiceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    result = await file_service.list_trash_files(
+        db=db,
+        current_user=current_user,
+        skip=query.skip,
+        limit=query.limit,
+    )
 
     return ResponseSchema[TrashListData](
         code=200,
@@ -50,13 +49,10 @@ async def clear_trash(
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[TrashClearData]:
     """一键清空当前用户回收站。"""
-    try:
-        result = await file_service.clear_trash(
-            db=db,
-            current_user=current_user,
-        )
-    except FileServiceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    result = await file_service.clear_trash(
+        db=db,
+        current_user=current_user,
+    )
 
     return ResponseSchema[TrashClearData](
         code=200,
@@ -71,13 +67,10 @@ async def restore_all_from_trash(
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[TrashRestoreAllData]:
     """恢复当前用户回收站中的全部顶层节点。"""
-    try:
-        result = await file_service.restore_all_from_trash(
-            db=db,
-            current_user=current_user,
-        )
-    except FileServiceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    result = await file_service.restore_all_from_trash(
+        db=db,
+        current_user=current_user,
+    )
 
     return ResponseSchema[TrashRestoreAllData](
         code=200,
@@ -93,14 +86,11 @@ async def restore_from_trash(
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[RestoreData]:
     """从回收站恢复文件/文件夹。"""
-    try:
-        result = await file_service.restore_from_trash(
-            db=db,
-            current_user=current_user,
-            file_id=file_id,
-        )
-    except FileServiceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    result = await file_service.restore_from_trash(
+        db=db,
+        current_user=current_user,
+        file_id=file_id,
+    )
 
     return ResponseSchema[RestoreData](
         code=200,
@@ -116,14 +106,11 @@ async def permanent_delete(
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[PermanentDeleteData]:
     """彻底删除回收站节点并返还容量。"""
-    try:
-        result = await file_service.permanent_delete(
-            db=db,
-            current_user=current_user,
-            file_id=file_id,
-        )
-    except FileServiceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    result = await file_service.permanent_delete(
+        db=db,
+        current_user=current_user,
+        file_id=file_id,
+    )
 
     return ResponseSchema[PermanentDeleteData](
         code=200,

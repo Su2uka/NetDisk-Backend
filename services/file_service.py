@@ -13,6 +13,7 @@ from schemas.file import (
     DownloadTreeData,
     FileByCategoryData,
     FileDownloadUrlData,
+    FileListData,
     FilePreviewUrlData,
     FileSearchData,
     FolderPathData,
@@ -200,7 +201,7 @@ class FileService:
         order: Literal["asc", "desc"] = "desc",
         page: int = 1,
         page_size: int = 50,
-    ) -> dict[str, object]:
+    ) -> FileListData:
         return await self.core.list_files(
             db=db,
             current_user=current_user,

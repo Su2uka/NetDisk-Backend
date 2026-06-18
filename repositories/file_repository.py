@@ -720,6 +720,25 @@ class FileRepository(BaseRepository[FileNode]):
             .values(name=name)
         )
 
+    async def update_node_name_and_ext(
+        self,
+        db: AsyncSession,
+        *,
+        user_id: int,
+        node_id: int,
+        name: str,
+        ext: str | None,
+    ) -> None:
+        """更新目标节点名称与扩展名。"""
+        await db.execute(
+            update(FileNode)
+            .where(
+                FileNode.user_id == user_id,
+                FileNode.id == node_id,
+            )
+            .values(name=name, ext=ext)
+        )
+
     async def get_minio_obj_key_by_hash(self, db: AsyncSession, *, file_hash: str) -> Optional[str]:
         """按文件哈希查询已存在对象键，用于秒传。"""
         result = await db.execute(

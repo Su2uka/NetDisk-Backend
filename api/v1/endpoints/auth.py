@@ -5,20 +5,20 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.database import get_db
-from schemas.auth import LogoutRequest, RefreshTokenRequest, Token
+from schemas.auth import LogoutData, LogoutRequest, RefreshTokenRequest, Token
 from schemas.response import ResponseSchema
-from schemas.user import SendCodeRequest, UserRegisterRequest, UserResponse
+from schemas.user import SendCodeData, SendCodeRequest, UserRegisterRequest, UserResponse
 from services.auth_service import auth_service
 
 router = APIRouter(prefix="/auth", tags=["鉴权"])
 
 
 @router.post("/login", response_model=Token)
-async def login_for_access_token(
+async def login_for_token(
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: AsyncSession = Depends(get_db),
 ) -> Token:
-    """OAuth2 密码模式登录接口（username 字段承载邮箱）。"""
+    """登录接口（username 字段承载邮箱）。"""
     token = await auth_service.login(
         db=db,
         email=form_data.username,
@@ -47,23 +47,31 @@ async def refresh_access_token(
     )
 
 
-@router.post("/logout", response_model=ResponseSchema[type(None)])
+@router.post("/logout", response_model=ResponseSchema[LogoutData])
 async def logout(
     request_data: LogoutRequest,
-) -> ResponseSchema[type(None)]:
+) -> ResponseSchema[LogoutData]:
     """退出登录，使当前刷新令牌失效。"""
     await auth_service.logout(refresh_token=request_data.refresh_token)
-    return ResponseSchema[type(None)](code=200, message="退出登录成功", data=None)
+    return ResponseSchema[LogoutData](
+        code=200,
+        message="退出登录成功",
+        data=LogoutData(success=True),
+    )
 
 
-@router.post("/send-code", response_model=ResponseSchema[type(None)])
+@router.post("/send-code", response_model=ResponseSchema[SendCodeData])
 async def send_registration_code(
     request_data: SendCodeRequest,
     db: AsyncSession = Depends(get_db),
-) -> ResponseSchema[type(None)]:
+) -> ResponseSchema[SendCodeData]:
     """发送注册邮箱验证码。"""
     await auth_service.request_registration_code(db=db, email=request_data.email)
-    return ResponseSchema[type(None)](code=200, message="验证码发送成功", data=None)
+    return ResponseSchema[SendCodeData](
+        code=200,
+        message="验证码发送成功",
+        data=SendCodeData(email=request_data.email, expires_in=300),
+    )
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED, response_model=ResponseSchema[UserResponse])
@@ -74,7 +82,6 @@ async def register_user(
     """用户提交注册（含邮箱验证码校验）。"""
     user = await auth_service.register_user(db=db, register_data=request_data)
 
-    # 接口状态码与业务码可不同：201 表示资源创建成功，业务码为兼容性保持 200。
     return ResponseSchema[UserResponse](
         code=200,
         message="注册成功",

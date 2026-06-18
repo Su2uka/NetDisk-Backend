@@ -33,6 +33,8 @@ from schemas.file import (
     FileByCategoryData,
     FileByCategoryItemData,
     FileDownloadUrlData,
+    FileListData,
+    FileListItemData,
     FilePreviewUrlData,
     FileSearchData,
     FileSearchItemData,
@@ -383,7 +385,7 @@ class CoreFileService:
             return node
 
         final_name = await self.resolve_node_name_conflict(
-            db,
+            db=db,
             user_id=current_user.id,
             parent_id=node.parent_id,
             node_name=new_name,
@@ -392,11 +394,13 @@ class CoreFileService:
         )
 
         try:
-            await self.repository.update_node_name(
+            next_ext = None if bool(node.is_folder) else Path(final_name).suffix.lower().lstrip(".")
+            await self.repository.update_node_name_and_ext(
                 db,
                 user_id=current_user.id,
                 node_id=file_id,
                 name=final_name,
+                ext=next_ext,
             )
             updated_node = await self.repository.get_user_file_node_by_id(
                 db, file_id=file_id, user_id=current_user.id
@@ -431,6 +435,10 @@ class CoreFileService:
             ]
         )
 
+    @staticmethod
+    def _fmt_datetime(dt: datetime | None) -> str:
+        return dt.strftime("%Y-%m-%d %H:%M:%S") if dt is not None else ""
+
     async def list_files(
         self,
         *,
@@ -441,7 +449,7 @@ class CoreFileService:
         order: Literal["asc", "desc"] = "desc",
         page: int = 1,
         page_size: int = 50,
-    ) -> dict[str, object]:
+    ) -> FileListData:
         """获取指定目录下的文件与文件夹列表。"""
         if parent_id is not None:
             parent_node = await self.repository.get_valid_parent_folder(
@@ -468,24 +476,21 @@ class CoreFileService:
             limit=page_size,
         )
 
-        def _fmt(dt: datetime | None) -> str:
-            return dt.strftime("%Y-%m-%d %H:%M:%S") if dt is not None else ""
-
-        return {
-            "files": [
-                {
-                    "id": node.id,
-                    "name": node.name,
-                    "is_folder": node.is_folder,
-                    "size": int(node.size or 0),
-                    "created_at": _fmt(node.created_at),
-                    "updated_at": _fmt(node.updated_at),
-                }
+        return FileListData(
+            files=[
+                FileListItemData(
+                    id=int(node.id),
+                    name=str(node.name),
+                    is_folder=bool(node.is_folder),
+                    size=int(node.size or 0),
+                    created_at=self._fmt_datetime(node.created_at),
+                    updated_at=self._fmt_datetime(node.updated_at),
+                )
                 for node in nodes
             ],
-            "has_more": page * page_size < total,
-            "total": total,
-        }
+            has_more=page * page_size < total,
+            total=total,
+        )
 
     async def get_download_url(
         self,

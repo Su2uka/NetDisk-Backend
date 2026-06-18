@@ -1,13 +1,12 @@
 """分享相关接口。"""
 
-from typing import Literal
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, Header, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.v1.dependencies import get_current_user
 from core.database import get_db
-from exceptions import FileServiceError, ShareServiceError
 from models.user import User
 from schemas import ResponseSchema
 from schemas.share import (
@@ -24,6 +23,7 @@ from schemas.share import (
     ShareVerifyData,
     ShareVerifyRequest,
 )
+from schemas.query import ShareListQuery
 from services.share_service import share_service
 
 router = APIRouter(prefix="/shares", tags=["分享管理"])
@@ -36,26 +36,20 @@ async def create_share(
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[ShareCreateData]:
     """创建分享口令。"""
-    try:
-        data = await share_service.create_share(
-            db=db,
-            current_user=current_user,
-            file_id=request.file_id,
-            expire_days=request.expire_days,
-            need_extract_code=request.need_extract_code,
-        )
-    except (ShareServiceError, FileServiceError) as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    data = await share_service.create_share(
+        db=db,
+        current_user=current_user,
+        file_id=request.file_id,
+        expire_days=request.expire_days,
+        need_extract_code=request.need_extract_code,
+    )
 
     return ResponseSchema[ShareCreateData](code=200, message="分享创建成功", data=data)
 
 
 @router.get("/list", response_model=ResponseSchema[ShareListData])
 async def list_my_shares(
-    page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=50, ge=1),
-    sort_by: Literal["name", "view_count", "save_count", "created_at"] = Query(default="created_at"),
-    order: Literal["asc", "desc"] = Query(default="desc"),
+    query: Annotated[ShareListQuery, Query()],
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[ShareListData]:
@@ -63,10 +57,10 @@ async def list_my_shares(
     data = await share_service.list_my_shares(
         db=db,
         current_user=current_user,
-        page=page,
-        page_size=page_size,
-        sort_by=sort_by,
-        order=order,
+        page=query.page,
+        page_size=query.page_size,
+        sort_by=query.sort_by,
+        order=query.order,
     )
     return ResponseSchema[ShareListData](code=200, message="获取分享列表成功", data=data)
 
@@ -78,14 +72,11 @@ async def cancel_share(
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[ShareCancelData]:
     """鍙栨秷褰撳墠鐢ㄦ埛鍒涘缓鐨勬寚瀹氬垎浜€?"""
-    try:
-        data = await share_service.cancel_share(
-            db=db,
-            current_user=current_user,
-            share_id=share_id,
-        )
-    except (ShareServiceError, FileServiceError) as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    data = await share_service.cancel_share(
+        db=db,
+        current_user=current_user,
+        share_id=share_id,
+    )
 
     return ResponseSchema[ShareCancelData](code=200, message="分享已取消", data=data)
 
@@ -125,14 +116,11 @@ async def get_my_share_credentials(
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[ShareCredentialsData]:
     """鍒嗕韩鑰呮煡鐪嬭嚜宸卞垎浜殑鍙ｄ护涓庢彁鍙栫爜銆?"""
-    try:
-        data = await share_service.get_my_share_credentials(
-            db=db,
-            current_user=current_user,
-            share_id=share_id,
-        )
-    except (ShareServiceError, FileServiceError) as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    data = await share_service.get_my_share_credentials(
+        db=db,
+        current_user=current_user,
+        share_id=share_id,
+    )
 
     return ResponseSchema[ShareCredentialsData](code=200, message="鑾峰彇鍒嗕韩鍙ｄ护鎴愬姛", data=data)
 
@@ -145,15 +133,12 @@ async def verify_share_and_get_token(
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[ShareVerifyData]:
     """校验口令与提取码，并下发短效 Share Token。"""
-    try:
-        data = await share_service.verify_share_and_issue_token(
-            db=db,
-            current_user=current_user,
-            share_key=share_key,
-            extract_code=request.extract_code,
-        )
-    except (ShareServiceError, FileServiceError) as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    data = await share_service.verify_share_and_issue_token(
+        db=db,
+        current_user=current_user,
+        share_key=share_key,
+        extract_code=request.extract_code,
+    )
 
     return ResponseSchema[ShareVerifyData](code=200, message="验证成功", data=data)
 
@@ -165,14 +150,11 @@ async def list_shared_files(
     db: AsyncSession = Depends(get_db),
 ) -> ResponseSchema[list[SharedFileListItem]]:
     """获取分享目录内容。"""
-    try:
-        data = await share_service.list_shared_files(
-            db=db,
-            share_token=x_share_token,
-            parent_id=parent_id,
-        )
-    except (ShareServiceError, FileServiceError) as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    data = await share_service.list_shared_files(
+        db=db,
+        share_token=x_share_token,
+        parent_id=parent_id,
+    )
 
     return ResponseSchema[list[SharedFileListItem]](code=200, message="获取成功", data=data)
 
@@ -185,16 +167,13 @@ async def save_shared_files_to_my_drive(
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[ShareSaveData]:
     """一键转存分享资源到当前用户网盘。"""
-    try:
-        saved_count = await share_service.save_to_my_drive(
-            db=db,
-            current_user=current_user,
-            share_token=x_share_token,
-            source_file_ids=request.source_file_ids,
-            target_parent_id=request.target_parent_id,
-        )
-    except (ShareServiceError, FileServiceError) as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    saved_count = await share_service.save_to_my_drive(
+        db=db,
+        current_user=current_user,
+        share_token=x_share_token,
+        source_file_ids=request.source_file_ids,
+        target_parent_id=request.target_parent_id,
+    )
 
     return ResponseSchema[ShareSaveData](
         code=200,

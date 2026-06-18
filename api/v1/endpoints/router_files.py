@@ -1,8 +1,8 @@
 """常规文件与目录管理接口。"""
 
-from typing import Literal
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,7 +15,6 @@ from schemas.file import (
     FileByCategoryData,
     FileDownloadUrlData,
     FileListData,
-    FileListItemData,
     FilePreviewUrlData,
     FileSearchData,
     FileUploadData,
@@ -27,10 +26,11 @@ from schemas.file import (
     FileRenameRequest,
     FileRenameData
 )
-from services.file_service import FileServiceError, file_service
+from schemas.query import FileListQuery, FileSearchQuery
+from services.file_service import file_service
 from services.thumbnail_service import thumbnail_service
 
-router = APIRouter(prefix="/api/v1/files", tags=["文件与目录管理"])
+router = APIRouter(prefix="/files", tags=["文件与目录管理"])
 
 
 @router.post("/upload", response_model=ResponseSchema[FileUploadData], status_code=status.HTTP_201_CREATED)
@@ -40,16 +40,13 @@ async def upload_file(
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[FileUploadData]:
     """上传文件（表单上传，支持秒传）。"""
-    try:
-        new_file = await file_service.upload_file(
-            db=db,
-            current_user=current_user,
-            file=request.file,
-            parent_id=request.parent_id,
-            file_hash=request.file_hash,
-        )
-    except FileServiceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    new_file = await file_service.upload_file(
+        db=db,
+        current_user=current_user,
+        file=request.file,
+        parent_id=request.parent_id,
+        file_hash=request.file_hash,
+    )
     # HTTP 201 表示资源创建成功；业务层 code 保持 200 兼容现有前端协议。
     return ResponseSchema[FileUploadData](code=200, message="上传成功", data=new_file)
 
@@ -61,48 +58,33 @@ async def create_folder(
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[FolderCreateData]:
     """新建文件夹"""
-    try:
-        folder = await file_service.create_folder(
-            db=db,
-            current_user=current_user,
-            name=request.name,
-            parent_id=request.parent_id,
-        )
-    except FileServiceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    folder = await file_service.create_folder(
+        db=db,
+        current_user=current_user,
+        name=request.name,
+        parent_id=request.parent_id,
+    )
 
     return ResponseSchema[FolderCreateData](code=200, message="创建成功", data=folder)
 
 
 @router.get("/list", response_model=ResponseSchema[FileListData])
 async def list_files(
-    parent_id: int | None = Query(default=None),
-    sort_by: Literal["name", "created_at", "updated_at", "size"] = Query(default="created_at"),
-    order: Literal["asc", "desc"] = Query(default="desc"),
-    page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=50, ge=1),
+    query: Annotated[FileListQuery, Query()],
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[FileListData]:
     """获取指定目录下的文件和文件夹列表。"""
-    try:
-        result = await file_service.list_files(
-            db=db,
-            current_user=current_user,
-            parent_id=parent_id,
-            sort_by=sort_by,
-            order=order,
-            page=page,
-            page_size=page_size,
-        )
-    except FileServiceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-
-    data = FileListData(
-        files=[FileListItemData(**item) for item in result["files"]],
-        has_more=bool(result["has_more"]),
-        total=int(result["total"]),
+    data = await file_service.list_files(
+        db=db,
+        current_user=current_user,
+        parent_id=query.parent_id,
+        sort_by=query.sort_by,
+        order=query.order,
+        page=query.page,
+        page_size=query.page_size,
     )
+
     return ResponseSchema[FileListData](code=200, message="获取文件列表成功", data=data)
 
 
@@ -114,15 +96,12 @@ async def get_files_by_category(
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[FileByCategoryData]:
     """按文件分类检索当前用户文件，支持按扩展名二次筛选。"""
-    try:
-        result = await file_service.get_files_by_category(
-            db=db,
-            current_user=current_user,
-            category=category,
-            ext=ext,
-        )
-    except FileServiceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    result = await file_service.get_files_by_category(
+        db=db,
+        current_user=current_user,
+        category=category,
+        ext=ext,
+    )
 
     return ResponseSchema[FileByCategoryData](
         code=200,
@@ -132,29 +111,21 @@ async def get_files_by_category(
 
 @router.get("/search", response_model=ResponseSchema[FileSearchData])
 async def search_files(
-    keyword: str = Query(..., min_length=1, max_length=255),
-    include_folders: bool = Query(default=True),
-    sort_by: Literal["name", "created_at", "updated_at", "size"] = Query(default="updated_at"),
-    order: Literal["asc", "desc"] = Query(default="desc"),
-    page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=20, ge=1, le=100),
+    query: Annotated[FileSearchQuery, Query()],
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[FileSearchData]:
     """按文件名搜索当前用户未删除的文件和文件夹。"""
-    try:
-        result = await file_service.search_files(
-            db=db,
-            current_user=current_user,
-            keyword=keyword,
-            include_folders=include_folders,
-            sort_by=sort_by,
-            order=order,
-            page=page,
-            page_size=page_size,
-        )
-    except FileServiceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    result = await file_service.search_files(
+        db=db,
+        current_user=current_user,
+        keyword=query.keyword,
+        include_folders=query.include_folders,
+        sort_by=query.sort_by,
+        order=query.order,
+        page=query.page,
+        page_size=query.page_size,
+    )
 
     return ResponseSchema[FileSearchData](
         code=200,
@@ -171,15 +142,12 @@ async def get_file_thumbnail(
     current_user: User = Depends(get_current_user),
 ) -> FileResponse:
     """获取指定图片文件的 WebP 缩略图。"""
-    try:
-        thumbnail_path = await thumbnail_service.get_thumbnail_path(
-            db=db,
-            current_user=current_user,
-            file_id=file_id,
-            size=size,
-        )
-    except FileServiceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    thumbnail_path = await thumbnail_service.get_thumbnail_path(
+        db=db,
+        current_user=current_user,
+        file_id=file_id,
+        size=size,
+    )
 
     return FileResponse(
         path=thumbnail_path,
@@ -195,14 +163,11 @@ async def get_folder_path(
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[FolderPathData]:
     """获取目录面包屑路径，顺序为 [根目录, ..., 当前目录]。"""
-    try:
-        result = await file_service.get_folder_path(
-            db=db,
-            current_user=current_user,
-            folder_id=folder_id,
-        )
-    except FileServiceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    result = await file_service.get_folder_path(
+        db=db,
+        current_user=current_user,
+        folder_id=folder_id,
+    )
 
     return ResponseSchema[FolderPathData](
         code=200,
@@ -218,14 +183,11 @@ async def get_download_url(
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[FileDownloadUrlData]:
     """获取单文件下载直链（带鉴权与 1 小时有效期）。"""
-    try:
-        result = await file_service.get_download_url(
-            db=db,
-            current_user=current_user,
-            file_id=file_id,
-        )
-    except FileServiceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    result = await file_service.get_download_url(
+        db=db,
+        current_user=current_user,
+        file_id=file_id,
+    )
 
     return ResponseSchema[FileDownloadUrlData](
         code=200,
@@ -241,14 +203,11 @@ async def get_preview_url(
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[FilePreviewUrlData]:
     """获取图片、视频、音频文件的预览直链。"""
-    try:
-        result = await file_service.get_preview_url(
-            db=db,
-            current_user=current_user,
-            file_id=file_id,
-        )
-    except FileServiceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    result = await file_service.get_preview_url(
+        db=db,
+        current_user=current_user,
+        file_id=file_id,
+    )
 
     return ResponseSchema[FilePreviewUrlData](
         code=200,
@@ -264,14 +223,11 @@ async def get_download_tree(
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[DownloadTreeData]:
     """获取文件夹打包下载树（仅包含文件，不包含文件夹本身）。"""
-    try:
-        result = await file_service.get_download_tree(
-            db=db,
-            current_user=current_user,
-            folder_id=folder_id,
-        )
-    except FileServiceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    result = await file_service.get_download_tree(
+        db=db,
+        current_user=current_user,
+        folder_id=folder_id,
+    )
 
     return ResponseSchema[DownloadTreeData](
         code=200,
@@ -287,14 +243,11 @@ async def move_to_trash(
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[TrashMoveData]:
     """将文件或文件夹移入回收站（软删除）。"""
-    try:
-        result = await file_service.move_to_trash(
-            db=db,
-            current_user=current_user,
-            file_id=file_id,
-        )
-    except FileServiceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    result = await file_service.move_to_trash(
+        db=db,
+        current_user=current_user,
+        file_id=file_id,
+    )
 
     return ResponseSchema[TrashMoveData](
         code=200,
@@ -311,20 +264,19 @@ async def rename_file(
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[FileRenameData]:
     """重命名文件/文件夹。"""
-    try:
-        updated_node = await file_service.rename_file(
-            db=db,
-            current_user=current_user,
-            file_id=file_id,
-            new_name=request.name,
+    updated_node = await file_service.rename_file(
+        db=db,
+        current_user=current_user,
+        file_id=file_id,
+        new_name=request.name,
+    )
+    return ResponseSchema[FileRenameData](
+        code=200,
+        message="重命名成功",
+        data=FileRenameData(
+            id=updated_node.id,
+            name=updated_node.name,
+            is_folder=bool(updated_node.is_folder),
+            ext=updated_node.ext,
         )
-        return ResponseSchema[FileRenameData](
-            code=200,
-            message="重命名成功",
-            data=FileRenameData(
-                id=updated_node.id,
-                name=updated_node.name,
-            )
-        )
-    except FileServiceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    )

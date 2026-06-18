@@ -8,7 +8,6 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from api.v1.endpoints import files_router, multipart_router, trash_router
 from api.v1.router import api_v1_router
 from core.config import get_settings
 from core.database import AsyncSessionLocal, engine, init_models
@@ -95,11 +94,8 @@ async def unhandled_exception_handler(_: Request, exc: Exception) -> JSONRespons
     return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 
-# 挂载 v1 版本路由，最终路径前缀为 /api/v1。
+# 挂载路由
 app.include_router(api_v1_router, prefix=settings.API_V1_STR)
-app.include_router(files_router)
-app.include_router(trash_router)
-app.include_router(multipart_router)
 
 
 @app.get("/")
