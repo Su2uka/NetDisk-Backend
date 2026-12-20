@@ -71,7 +71,7 @@ async def cancel_share(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[ShareCancelData]:
-    """鍙栨秷褰撳墠鐢ㄦ埛鍒涘缓鐨勬寚瀹氬垎浜€?"""
+    """取消当前用户创建的指定分享。"""
     data = await share_service.cancel_share(
         db=db,
         current_user=current_user,
@@ -92,7 +92,7 @@ async def batch_cancel_shares(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[ShareBatchCancelData]:
-    """鎵归噺鍙栨秷褰撳墠鐢ㄦ埛鍒涘缓鐨勫垎浜€?"""
+    """批量取消当前用户创建的分享。"""
     data = await share_service.batch_cancel_shares(
         db=db,
         current_user=current_user,
@@ -115,14 +115,14 @@ async def get_my_share_credentials(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ResponseSchema[ShareCredentialsData]:
-    """鍒嗕韩鑰呮煡鐪嬭嚜宸卞垎浜殑鍙ｄ护涓庢彁鍙栫爜銆?"""
+    """查看自己分享的口令与提取码。"""
     data = await share_service.get_my_share_credentials(
         db=db,
         current_user=current_user,
         share_id=share_id,
     )
 
-    return ResponseSchema[ShareCredentialsData](code=200, message="鑾峰彇鍒嗕韩鍙ｄ护鎴愬姛", data=data)
+    return ResponseSchema[ShareCredentialsData](code=200, message="获取分享口令成功", data=data)
 
 
 @router.post("/{share_key}/verify", response_model=ResponseSchema[ShareVerifyData])

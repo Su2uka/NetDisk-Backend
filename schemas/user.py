@@ -16,12 +16,17 @@ class SendCodeData(BaseModel):
     expires_in: int
 
 
-class UserRegisterRequest(BaseModel):
-    """用户注册请求。"""
+class AccountCredentials(BaseModel):
+    """自托管初始化和邮箱注册共享的账号约束。"""
 
     email: EmailStr
-    code: str = Field(min_length=6, max_length=6)
     password: str = Field(min_length=6, max_length=50)
+
+
+class UserRegisterRequest(AccountCredentials):
+    """客户端注册必须提供验证码。"""
+
+    code: str = Field(min_length=6, max_length=6)
 
 
 class UserCreate(BaseModel):

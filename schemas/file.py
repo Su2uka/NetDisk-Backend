@@ -3,6 +3,9 @@
 from fastapi import File, Form, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
+MAX_MULTIPART_PARTS = 10_000
+SHA256_PATTERN = r"^[0-9a-fA-F]{64}$"
+
 
 class FileUploadRequest:
     """文件上传请求体（multipart/form-data）。"""
@@ -11,7 +14,7 @@ class FileUploadRequest:
         self,
         file: UploadFile = File(...),
         parent_id: int | None = Form(default=None),
-        file_hash: str = Form(...),
+        file_hash: str = Form(..., pattern=SHA256_PATTERN),
     ) -> None:
         self.file = file
         self.parent_id = parent_id
@@ -30,8 +33,8 @@ class MultipartInitRequest(BaseModel):
 
     file_name: str = Field(min_length=1, max_length=255)
     file_size: int = Field(gt=0)
-    total_parts: int = Field(ge=1)
-    file_hash: str = Field(min_length=1, max_length=128)
+    total_parts: int = Field(ge=1, le=MAX_MULTIPART_PARTS)
+    file_hash: str = Field(pattern=SHA256_PATTERN)
     # 兼容历史前端/样例：允许字符串或数字；服务层会统一解析并校验父目录是否存在。
     parent_id: int | str | None = None
     # 断点续传时传入；新上传时留空。
@@ -68,7 +71,7 @@ class MultipartInitData(BaseModel):
 class MultipartCompletePartRequest(BaseModel):
     """分片合并请求中的单个分片项。"""
 
-    part_number: int = Field(ge=1)
+    part_number: int = Field(ge=1, le=MAX_MULTIPART_PARTS)
     etag: str = Field(min_length=1, max_length=255)
 
 
@@ -76,7 +79,7 @@ class MultipartCompleteRequest(BaseModel):
     """分片上传完成请求体（JSON）。"""
 
     upload_id: str = Field(min_length=1, max_length=255)
-    parts: list[MultipartCompletePartRequest] = Field(min_length=1)
+    parts: list[MultipartCompletePartRequest] = Field(min_length=1, max_length=MAX_MULTIPART_PARTS)
 
 
 class MultipartCompleteData(BaseModel):

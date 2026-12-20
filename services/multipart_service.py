@@ -3,6 +3,7 @@
 from pathlib import Path
 import logging
 import mimetypes
+from uuid import uuid4
 
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import status
@@ -21,6 +22,7 @@ from exceptions import (
 from models.user import User
 from repositories.file_repository import FileRepository, file_repository
 from schemas.file import (
+    MAX_MULTIPART_PARTS,
     MultipartAbortData,
     MultipartCompleteData,
     MultipartCompletePartRequest,
@@ -50,12 +52,13 @@ class MultipartService:
         *,
         object_key: str,
         upload_id: str,
-    ) -> list[MultipartCompletedPartData]:
-        """从对象存储分页拉取已上传分片。"""
+    ) -> tuple[list[MultipartCompletedPartData], int]:
+        """从对象存储分页读取已上传分片和实际总字节数。"""
         # S3 的 list_parts 是分页接口，分片很多时需要反复请求直到取完。
         # 这里返回的是对象存储的“真实状态”，用于断点续传时告诉前端哪些分片已经成功上传。
         completed_parts: list[MultipartCompletedPartData] = []
         part_marker = 0
+        total_size = 0
 
         while True:
             # 通过 upload_id + object_key 查询当前 multipart 会话下已上传的分片。
@@ -69,9 +72,10 @@ class MultipartService:
 
             for part in resp.get("Parts", []):
                 part_number = int(part.get("PartNumber", 0))
-                # 理论上 part_number 应始终大于 0，这里做兜底过滤，避免脏数据进入返回结果。
-                if part_number <= 0:
-                    continue
+                size = int(part.get("Size", -1))
+                if not 1 <= part_number <= MAX_MULTIPART_PARTS or size < 0:
+                    raise FileServiceError(status.HTTP_502_BAD_GATEWAY, "对象存储返回了无效的分片信息")
+                total_size += size
                 completed_parts.append(
                     MultipartCompletedPartData(
                         part_number=part_number,
@@ -85,11 +89,11 @@ class MultipartService:
             # 下一页从服务端返回的 marker 开始继续拉取。
             # 如果 marker 没有推进，说明响应异常，主动中断避免死循环。
             next_marker = int(resp.get("NextPartNumberMarker") or 0)
-            if next_marker <= part_marker:
-                break
+            if not part_marker < next_marker <= MAX_MULTIPART_PARTS:
+                raise FileServiceError(status.HTTP_502_BAD_GATEWAY, "对象存储分片分页异常")
             part_marker = next_marker
 
-        return completed_parts
+        return completed_parts, total_size
 
     async def init_multipart_upload(
         self,
@@ -122,14 +126,14 @@ class MultipartService:
             if parent_node is None:
                 raise ParentFolderNotFoundError()
 
-        # 先按文件哈希查找是否已有物理对象。
-        # 命中时无需再走分片上传，直接创建一个新的逻辑文件记录即可，属于“秒传”。
-        existing = await self.repository.get_existing_physical_file_by_hash(
-            db,
-            file_hash=file_hash,
-        )
-        if existing is not None and existing.minio_obj_key:
-            effective_size = int(existing.size or file_size)
+        # 续传始终先按账号核对已有任务，避免秒传短路导致远端会话残留。
+        file_hash = file_hash.lower()
+        existing_key = None
+        if not upload_id:
+            existing_key = await self.repository.get_reusable_object_key(
+                db, user_id=current_user.id, file_hash=file_hash, size=file_size
+            )
+        if existing_key:
             file_suffix = Path(file_name).suffix.lower().lstrip(".")
             try:
                 new_node = await self.repository.create_file_node(
@@ -140,16 +144,16 @@ class MultipartService:
                         "name": file_name,
                         "is_folder": False,
                         "ext": file_suffix,
-                        "size": effective_size,
+                        "size": file_size,
                         "file_hash": file_hash,
-                        "minio_obj_key": existing.minio_obj_key,
+                        "minio_obj_key": existing_key,
                     },
                 )
                 # 秒传虽然不需要重新上传物理文件，但用户的逻辑占用容量仍然要增加。
                 updated = await self.repository.increase_user_used_capacity_atomically(
                     db,
                     user_id=current_user.id,
-                    size=effective_size,
+                    size=file_size,
                 )
                 if not updated:
                     raise StorageCapacityExceededError()
@@ -186,7 +190,7 @@ class MultipartService:
                 )
 
             if (
-                task.file_hash != file_hash
+                task.file_hash.lower() != file_hash
                 or int(task.file_size) != int(file_size)
                 or int(task.total_parts) != int(total_parts)
                 or task.parent_id != task_parent_id
@@ -201,7 +205,7 @@ class MultipartService:
         else:
             # 新上传时先在对象存储创建 multipart 会话，得到 upload_id。
             # upload_id 是后续上传分片、查询分片、合并分片、取消分片的核心标识。
-            object_key = f"uploads/{file_hash}"
+            object_key = f"{current_user.id}/{uuid4().hex}"
             try:
                 create_resp = await run_in_threadpool(
                     s3_client.create_multipart_upload,
@@ -248,11 +252,11 @@ class MultipartService:
         try:
             # 断点续传的关键：返回“对象存储里已经成功的分片”给前端。
             # 前端据此只上传缺失分片，避免重复上传已经存在的数据。
-            completed_parts = await self._list_completed_multipart_parts(
+            completed_parts, _ = await self._list_completed_multipart_parts(
                 object_key=object_key,
                 upload_id=active_upload_id,
             )
-        except (BotoCoreError, ClientError) as exc:
+        except (BotoCoreError, ClientError, FileServiceError) as exc:
             if created_new_upload_session:
                 try:
                     # 如果是本次刚创建的新会话，且 list_parts 立即失败，说明初始化流程不完整，直接回滚更安全。
@@ -348,10 +352,12 @@ class MultipartService:
                 detail="upload_id 不存在",
             )
 
+        if len(parts) != task.total_parts:
+            raise FileServiceError(status.HTTP_400_BAD_REQUEST, "请先上传全部分片")
+
         # 前端回传的是每个分片的 part_number 和 etag。
         # 这里统一做格式化和校验，构造出 S3 complete 接口需要的 Parts 结构。
-        normalized_parts: list[dict[str, object]] = []
-        seen_part_numbers: set[int] = set()
+        requested_etags: dict[int, str] = {}
         for part in parts:
             part_number = int(part.part_number)
             etag = str(part.etag).strip()
@@ -360,7 +366,7 @@ class MultipartService:
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="parts 中存在非法 part_number",
                 )
-            if part_number in seen_part_numbers:
+            if part_number in requested_etags:
                 raise FileServiceError(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="parts 中存在重复的 part_number",
@@ -370,11 +376,7 @@ class MultipartService:
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="parts 中存在空 etag",
                 )
-            seen_part_numbers.add(part_number)
-            normalized_parts.append({"PartNumber": part_number, "ETag": etag})
-
-        # complete_multipart_upload 要求分片按 PartNumber 升序提交。
-        normalized_parts.sort(key=lambda item: int(item["PartNumber"]))
+            requested_etags[part_number] = etag
 
         file_size = int(task.file_size)
         # 合并前再次校验容量，避免初始化后到完成前这段时间内用户容量被其他操作占满。
@@ -391,6 +393,24 @@ class MultipartService:
             )
             if parent_node is None:
                 raise ParentFolderNotFoundError()
+
+        try:
+            stored_parts, stored_size = await self._list_completed_multipart_parts(
+                object_key=task.object_key, upload_id=upload_id
+            )
+        except (BotoCoreError, ClientError) as exc:
+            raise FileServiceError(status.HTTP_502_BAD_GATEWAY, "获取已上传分片失败") from exc
+
+        stored_etags = {part.part_number: part.etag for part in stored_parts}
+        if len(stored_parts) != task.total_parts or stored_etags.keys() != requested_etags.keys():
+            raise FileServiceError(status.HTTP_400_BAD_REQUEST, "对象存储中的分片不完整")
+        if stored_size != file_size:
+            raise FileServiceError(status.HTTP_400_BAD_REQUEST, "分片总大小与声明的文件大小不一致")
+        normalized_parts = []
+        for number, actual in sorted(stored_etags.items()):
+            if not actual or actual.strip('"') != requested_etags[number].strip('"'):
+                raise FileServiceError(status.HTTP_400_BAD_REQUEST, "分片 ETag 已变更，请重新获取分片状态")
+            normalized_parts.append({"PartNumber": number, "ETag": actual})
 
         try:
             # 通知对象存储把之前上传的所有 part 按顺序合并为最终对象。
@@ -419,7 +439,7 @@ class MultipartService:
                     "is_folder": False,
                     "ext": file_suffix,
                     "size": file_size,
-                    "file_hash": task.file_hash,
+                    "file_hash": task.file_hash.lower(),
                     "minio_obj_key": task.object_key,
                 },
             )

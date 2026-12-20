@@ -34,7 +34,7 @@ class ShareCreateData(BaseModel):
 
 
 class ShareListItemData(BaseModel):
-    """褰撳墠鐢ㄦ埛鍒嗕韩鍒楄〃涓殑鍗曟潯璁板綍銆?"""
+    """当前用户分享列表中的单条记录。"""
 
     id: int
     share_key: str
@@ -50,7 +50,7 @@ class ShareListItemData(BaseModel):
 
 
 class ShareListData(BaseModel):
-    """褰撳墠鐢ㄦ埛鍒嗕韩鍒楄〃鍝嶅簲鏁版嵁銆?"""
+    """当前用户分享列表。"""
 
     shares: list[ShareListItemData]
     has_more: bool
@@ -58,7 +58,7 @@ class ShareListData(BaseModel):
 
 
 class ShareCredentialsData(BaseModel):
-    """鍒嗕韩鑰呮煡鐪嬭嚜宸卞垎浜殑鍙ｄ护涓庢彁鍙栫爜銆?"""
+    """分享者可查看的口令与提取码。"""
 
     id: int
     share_key: str
@@ -66,14 +66,14 @@ class ShareCredentialsData(BaseModel):
 
 
 class ShareCancelData(BaseModel):
-    """鍙栨秷鍗曚釜鍒嗕韩鍝嶅簲鏁版嵁銆?"""
+    """取消单个分享的结果。"""
 
     id: int
     status: str
 
 
 class ShareBatchCancelRequest(BaseModel):
-    """鎵归噺鍙栨秷鍒嗕韩璇锋眰浣撱€?"""
+    """批量取消分享请求。"""
 
     share_ids: list[int] = Field(..., min_length=1)
 
@@ -94,14 +94,14 @@ class ShareBatchCancelRequest(BaseModel):
 
 
 class ShareBatchCancelFailedItem(BaseModel):
-    """鎵归噺鍙栨秷澶辫触椤广€?"""
+    """批量取消分享时未完成的项目。"""
 
     id: int
     reason: str
 
 
 class ShareBatchCancelData(BaseModel):
-    """鎵归噺鍙栨秷鍒嗕韩鍝嶅簲鏁版嵁銆?"""
+    """批量取消分享的结果。"""
 
     cancelled_count: int
     cancelled_ids: list[int]

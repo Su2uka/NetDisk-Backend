@@ -46,7 +46,7 @@ class ShareRepository(BaseRepository[ShareLink]):
         return result.scalars().first()
 
     async def list_shares_by_ids(self, db: AsyncSession, *, share_ids: list[int]) -> list[ShareLink]:
-        """鎸?ID 鍒楄〃鏌ヨ鍒嗕韩璁板綍銆?"""
+        """按 ID 列表查询分享记录。"""
         if not share_ids:
             return []
 
@@ -62,7 +62,7 @@ class ShareRepository(BaseRepository[ShareLink]):
         share_ids: list[int],
         user_id: int,
     ) -> None:
-        """灏嗘寚瀹氱敤鎴风殑鍒嗕韩璁板綍鏍囪涓哄凡鍙栨秷銆?"""
+        """将指定用户的分享记录标记为已取消。"""
         if not share_ids:
             return
 
@@ -85,7 +85,7 @@ class ShareRepository(BaseRepository[ShareLink]):
         sort_by: Literal["name", "view_count", "save_count", "created_at"] = "created_at",
         order: Literal["asc", "desc"] = "desc",
     ) -> list[dict[str, object]]:
-        """鍒嗛〉鏌ヨ褰撳墠鐢ㄦ埛鍒涘缓鐨勫垎浜褰曘€?"""
+        """分页查询当前用户创建的分享记录。"""
         sort_columns = {
             "name": FileNode.name,
             "view_count": ShareLink.view_count,
@@ -117,7 +117,7 @@ class ShareRepository(BaseRepository[ShareLink]):
         return [dict(row) for row in result.mappings().all()]
 
     async def count_user_shares(self, db: AsyncSession, *, user_id: int) -> int:
-        """缁熻褰撳墠鐢ㄦ埛鍒涘缓鐨勫垎浜褰曟暟閲忋€?"""
+        """统计当前用户创建的分享数量。"""
         result = await db.execute(
             select(func.count(ShareLink.id)).where(ShareLink.user_id == user_id)
         )

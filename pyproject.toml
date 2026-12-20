@@ -1,0 +1,42 @@
+[project]
+name = "netdisk-backend"
+version = "2.0.0"
+description = "AeroDrive 的 FastAPI 文件服务"
+requires-python = ">=3.11"
+dependencies = [
+    "aiomysql>=0.3.2,<0.4",
+    "argon2-cffi>=25.1,<26",
+    "bcrypt==4.0.1",  # passlib 的 bcrypt 后端依赖此版本的元数据
+    "boto3>=1.42.59,<2",
+    "botocore>=1.42.59,<2",
+    "fastapi>=0.129,<0.130",
+    "minio>=7.2.20,<8",
+    "passlib>=1.7.4,<2",
+    "pillow>=12.2,<13",
+    "pydantic[email]>=2.12,<3",
+    "pydantic-settings>=2.13,<3",
+    "python-jose[cryptography]>=3.5,<4",
+    "python-multipart>=0.0.22,<0.1",
+    "redis>=7.2,<8",
+    "resend>=2.22,<3",
+    "sqlalchemy[asyncio]>=2.0.46,<2.1",
+    "starlette>=0.52.1,<1",
+    "uvicorn>=0.41,<1",
+]
+
+[dependency-groups]
+dev = [
+    "aiosqlite>=0.21,<1",
+    "httpx>=0.28.1,<0.29",
+    "pytest>=8.3,<10",
+    "pytest-asyncio>=1,<2",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]
+testpaths = ["tests"]

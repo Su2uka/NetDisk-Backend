@@ -15,6 +15,8 @@ class EmailService:
 
     async def send_verification_code(self, to_email: str, code: str) -> bool:
         """异步发送注册验证码邮件，失败返回 False。"""
+        if not settings.RESEND_API_KEY:
+            return False
         html_content = f"""
         <div style="margin:0; padding:32px 16px; background:#f5f7fb; font-family:Arial, 'Microsoft YaHei', sans-serif; color:#1f2937;">
             <div style="max-width:480px; margin:0 auto; background:#ffffff; border-radius:12px; padding:32px; box-shadow:0 8px 24px rgba(15, 23, 42, 0.06);">
@@ -42,7 +44,7 @@ class EmailService:
         params: resend.Emails.SendParams = {
             "from": settings.EMAIL_FROM,
             "to": [to_email],
-            "subject": "【轻云盘】请查收您的注册验证码",
+            "subject": "【AeroDrive】请查收您的注册验证码",
             "html": html_content,
         }
 

@@ -1,17 +1,19 @@
 """FastAPI 应用入口，负责初始化应用与注册全局异常处理。"""
 
 import asyncio
-from contextlib import asynccontextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 import logging
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from api.health import router as health_router
 from api.v1.router import api_v1_router
 from core.config import get_settings
 from core.database import AsyncSessionLocal, engine, init_models
 from core.redis import close_redis
+from core.s3_client import bucket_client, ensure_bucket, s3_client
 from services.file_service import file_service
 
 settings = get_settings()
@@ -20,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 async def trash_cleanup_worker() -> None:
     """后台定时清理超过保留期的回收站节点。"""
-    interval_seconds = max(settings.TRASH_CLEANUP_INTERVAL_MINUTES, 1) * 60
+    interval_seconds = settings.TRASH_CLEANUP_INTERVAL_MINUTES * 60
 
     while True:
         try:
@@ -45,60 +47,65 @@ async def trash_cleanup_worker() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    """应用生命周期：启动时建表，关闭时释放 Redis 与数据库连接。"""
-    await init_models()
-    cleanup_task: asyncio.Task[None] | None = None
-    if settings.TRASH_AUTO_PURGE_ENABLED:
-        cleanup_task = asyncio.create_task(trash_cleanup_worker())
-    try:
+    """启动失败和正常退出都释放资源，先停后台任务再关闭连接。"""
+    async with AsyncExitStack() as stack:
+        stack.push_async_callback(engine.dispose)
+        stack.push_async_callback(close_redis)
+        stack.callback(s3_client.close)
+        stack.callback(bucket_client.close)
+
+        await init_models()
+        if settings.MINIO_AUTO_CREATE_BUCKET:
+            await asyncio.to_thread(ensure_bucket)
+        if settings.TRASH_AUTO_PURGE_ENABLED:
+            task = asyncio.create_task(trash_cleanup_worker(), name="trash-cleanup")
+            stack.push_async_callback(cancel_worker, task)
         yield
-    finally:
-        if cleanup_task is not None:
-            cleanup_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await cleanup_task
-        await close_redis()
-        await engine.dispose()
 
 
-app = FastAPI(
-    title="NetDisk Backend API",
-    version="1.0.0",
-    lifespan=lifespan,
-)
+async def cancel_worker(task: asyncio.Task[None]) -> None:
+    task.cancel()
+    with suppress(asyncio.CancelledError):
+        await task
 
 
-@app.exception_handler(RequestValidationError)
 async def request_validation_exception_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
-    """统一处理请求参数校验异常。"""
+    """剔除原始输入和异常对象，避免回显密码、上传内容或触发 JSON 序列化错误。"""
+    errors = [
+        {key: error[key] for key in ("loc", "type", "msg")}
+        for error in exc.errors()
+    ]
     return JSONResponse(
         status_code=422,
-        content={"detail": "Request validation failed", "errors": exc.errors()},
+        content={"detail": "Request validation failed", "errors": errors},
     )
 
 
-@app.exception_handler(HTTPException)
-async def http_exception_handler(_: Request, exc: HTTPException) -> JSONResponse:
-    """统一处理框架内抛出的 HTTP 异常。"""
-    return JSONResponse(
-        status_code=exc.status_code,
-        content={"detail": exc.detail},
-        headers=exc.headers,
-    )
-
-
-@app.exception_handler(Exception)
 async def unhandled_exception_handler(_: Request, exc: Exception) -> JSONResponse:
     """兜底处理未捕获异常，避免泄露内部实现。"""
     logger.exception("Unhandled exception")
     return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 
-# 挂载路由
-app.include_router(api_v1_router, prefix=settings.API_V1_STR)
-
-
-@app.get("/")
 async def root() -> dict[str, str]:
-    """基础健康检查接口。"""
+    """兼容旧版健康检查。"""
     return {"message": "NetDisk backend is running"}
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title="AeroDrive API",
+        version="2.0.0",
+        lifespan=lifespan,
+        exception_handlers={
+            RequestValidationError: request_validation_exception_handler,
+            Exception: unhandled_exception_handler,
+        },
+    )
+    app.add_api_route("/", root, include_in_schema=False)
+    app.include_router(health_router)
+    app.include_router(api_v1_router, prefix=settings.API_V1_STR)
+    return app
+
+
+app = create_app()

@@ -1,44 +1,51 @@
-version: '3.8'
-
 services:
-  # MySQL 服务
   db:
     image: mysql:8.0
-    container_name: netdisk_mysql
-    restart: always
+    restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: 1234  # root 用户密码
-      MYSQL_DATABASE: netdisk_db         # 启动时自动创建的数据库名
-      MYSQL_USER: netdisk_user           # 普通用户
-      MYSQL_PASSWORD: 1234   # 普通用户的密码
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请先生成 .env}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-netdisk_db}
+      MYSQL_USER: ${MYSQL_USER:-netdisk_user}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?请配置 MYSQL_PASSWORD}
     ports:
-      - "3306:3306"  # 将容器的 3306 端口映射到电脑主机的 3306
+      - "127.0.0.1:3306:3306"
     volumes:
-      - ./data/mysql:/var/lib/mysql      # 数据持久化，防止重启后数据丢失
-    command: --default-authentication-plugin=mysql_native_password # 解决部分客户端连接认证问题
+      - ./data/mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql -h 127.0.0.1 -u \"$$MYSQL_USER\" \"$$MYSQL_DATABASE\" -e 'SELECT 1'"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 15s
 
-  # Redis 服务
   redis:
     image: redis:alpine
-    container_name: netdisk_redis
-    restart: always
+    restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - ./data/redis:/data
-    command: redis-server --appendonly yes # 开启数据持久化
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
-  # MinIO 服务 
   minio:
     image: minio/minio:latest
-    container_name: netdisk_minio
-    restart: always
+    restart: unless-stopped
     environment:
-      MINIO_ROOT_USER: admin          # MinIO 超级管理员账号
-      MINIO_ROOT_PASSWORD: admin1234  # MinIO 超级管理员密码 (注意：密码最少需要 8 位)
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:?请配置 MINIO_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?请配置 MINIO_SECRET_KEY}
     ports:
-      - "9000:9000"   # API 通信端口 (FastAPI 连这个)
-      - "9001:9001"   # Web 控制台端口 (浏览器连这个)
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     volumes:
-      - ./data/minio:/data            # 保持一致的数据目录结构
-    command: server /data --console-address ":9001" # 启动服务并指定控制台端口
+      - ./data/minio:/data
+    command: server /data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 12

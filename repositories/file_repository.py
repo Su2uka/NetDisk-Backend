@@ -111,7 +111,7 @@ class FileRepository(BaseRepository[FileNode]):
                     ParentNode.delete_batch_id != FileNode.delete_batch_id,
                 ),
             )
-            .order_by(FileNode.deleted_at.desc())
+            .order_by(FileNode.deleted_at.desc(), FileNode.id.desc())
         )
         if skip > 0:
             stmt = stmt.offset(skip)
@@ -739,33 +739,28 @@ class FileRepository(BaseRepository[FileNode]):
             .values(name=name, ext=ext)
         )
 
-    async def get_minio_obj_key_by_hash(self, db: AsyncSession, *, file_hash: str) -> Optional[str]:
-        """按文件哈希查询已存在对象键，用于秒传。"""
-        result = await db.execute(
-            select(FileNode.minio_obj_key).where(
-                FileNode.file_hash == file_hash,
-                FileNode.is_folder.is_(False),
-                FileNode.minio_obj_key.is_not(None),
-            )
-        )
-        return result.scalars().first()
-
-    async def get_existing_physical_file_by_hash(
+    async def get_reusable_object_key(
         self,
         db: AsyncSession,
         *,
+        user_id: int,
         file_hash: str,
-    ) -> Optional[FileNode]:
-        """按文件哈希查询一条可复用的物理文件记录（用于秒传）。"""
-        result = await db.execute(
-            select(FileNode).where(
+        size: int,
+    ) -> str | None:
+        """普通上传与分片上传只复用当前账号中仍有效的同内容文件。"""
+        return await db.scalar(
+            select(FileNode.minio_obj_key)
+            .where(
+                FileNode.user_id == user_id,
                 FileNode.file_hash == file_hash,
+                FileNode.size == size,
                 FileNode.is_folder.is_(False),
                 FileNode.is_deleted.is_(False),
-                FileNode.minio_obj_key.is_not(None),
+                FileNode.minio_obj_key != "",
             )
+            .order_by(FileNode.id)
+            .limit(1)
         )
-        return result.scalars().first()
 
     async def get_upload_task_by_upload_id(
         self,
@@ -1070,7 +1065,8 @@ class FileRepository(BaseRepository[FileNode]):
         db: AsyncSession,
         *,
         user_id: int,
-        known_exts: set[str],
+        extensions: set[str],
+        exclude_extensions: bool,
         ext: str | None,
     ) -> list[FileNode]:
         """按分类扩展名查询当前用户文件（不含文件夹/已删除）。"""
@@ -1080,19 +1076,11 @@ class FileRepository(BaseRepository[FileNode]):
             FileNode.is_deleted.is_(False),
         )
 
-        # 统一使用 lower(ext) 做匹配，兼容历史数据可能存在的大小写差异。
-        ext_expr = func.lower(FileNode.ext)
-        normalized_known_exts = sorted({str(item).strip().lower() for item in known_exts if str(item).strip()})
-
-        if ext is None:
-            stmt = stmt.where(ext_expr.in_(normalized_known_exts))
-        elif ext == "other":
-            stmt = stmt.where(
-                FileNode.ext.is_not(None),
-                FileNode.ext != "",
-                ~ext_expr.in_(normalized_known_exts),
-            )
-        else:
+        # NULL 和空扩展名均属于未归类文件。子筛选只能进一步缩小分类范围。
+        ext_expr = func.coalesce(func.lower(FileNode.ext), "")
+        matches = ext_expr.in_(sorted(extensions))
+        stmt = stmt.where(~matches if exclude_extensions else matches)
+        if ext:
             stmt = stmt.where(ext_expr == ext)
 
         stmt = stmt.order_by(FileNode.updated_at.desc(), FileNode.id.asc())

@@ -12,8 +12,8 @@ settings = get_settings()
 
 # JWT 算法配置
 ALGORITHM = "HS256"
-# 密码哈希上下文
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+# 新密码使用 Argon2id。既有 bcrypt 用户下次成功登录时逐个升级。
+pwd_context = CryptContext(schemes=["argon2", "bcrypt"], deprecated="auto", argon2__type="ID")
 
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
@@ -26,9 +26,9 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=ALGORITHM)
 
 
-def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """校验明文密码与哈希值是否匹配。"""
-    return pwd_context.verify(plain_password, hashed_password)
+def verify_and_upgrade_password(plain_password: str, hashed_password: str) -> tuple[bool, str | None]:
+    """只在校验成功且哈希方案过时时返回新哈希。"""
+    return pwd_context.verify_and_update(plain_password, hashed_password)
 
 
 def get_password_hash(password: str) -> str:

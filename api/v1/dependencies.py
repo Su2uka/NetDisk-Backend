@@ -28,16 +28,21 @@ async def get_current_user(
     )
 
     try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[ALGORITHM])
+        payload = jwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=[ALGORITHM],
+            options={"require_exp": True},
+        )
         subject = payload.get("sub")
-        if subject is None:
+        if subject is None or payload.get("token_type") != "access":
             raise credentials_exception
         user_id = int(subject)
     except (JWTError, ValueError, TypeError) as exc:
         raise credentials_exception from exc
 
     user = await user_repository.get(db, user_id)
-    if user is None:
+    if user is None or user.status != 1:
         raise credentials_exception
 
     return user

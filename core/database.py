@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncGenerator
 
-from sqlalchemy import Column, DateTime, inspect, text
+from sqlalchemy import Column, DateTime
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.sql import func
@@ -13,9 +13,10 @@ settings = get_settings()
 
 # 异步数据库引擎
 engine = create_async_engine(
-    settings.DATABASE_URL,
+    settings.database_url,
     echo=settings.DB_ECHO,
-    future=True,
+    pool_pre_ping=True,
+    hide_parameters=True,
 )
 
 # 异步会话工厂
@@ -42,8 +43,9 @@ class TimestampBase:
 # ORM 基类
 Base = declarative_base(cls=TimestampBase)
 
+
 async def init_models() -> None:
-    """导入模型并创建缺失表与缺失字段。"""
+    """创建缺失表。既有表的字段变更需单独迁移。"""
     import models.file_nodes  # noqa: F401
     import models.share_links  # noqa: F401
     import models.upload_tasks  # noqa: F401

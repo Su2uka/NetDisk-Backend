@@ -98,11 +98,11 @@ class ShareService:
     def _build_clipboard_text(share_key: str, extract_code: str | None) -> str:
         if extract_code:
             return (
-                "【轻云盘】发来分享，复制本段文本打开客户端即可获取。"
+                "【AeroDrive】发来分享，复制本段文本打开客户端即可获取。"
                 f"口令：{share_key}，提取码：{extract_code}"
             )
         return (
-            "【轻云盘】发来分享，复制本段文本打开客户端即可获取。"
+            "【AeroDrive】发来分享，复制本段文本打开客户端即可获取。"
             f"口令：{share_key}"
         )
 

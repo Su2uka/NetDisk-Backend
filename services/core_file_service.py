@@ -1,6 +1,7 @@
 """核心文件业务服务。"""
 
 from datetime import datetime, timedelta
+from hashlib import file_digest
 import mimetypes
 from pathlib import Path
 from typing import Literal
@@ -12,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from core.config import get_settings
-from core.file_categories import CATEGORY_EXTENSIONS
+from core.file_categories import ALL_KNOWN_EXTENSIONS, CATEGORY_EXTENSIONS, SECONDARY_EXTENSIONS
 from core.minio_client import minio_client
 from exceptions import (
     DownloadUrlGenerateFailedError,
@@ -147,23 +148,26 @@ class CoreFileService:
     ) -> FileByCategoryData:
         """按文件分类检索当前用户文件，支持扩展名与 other 过滤。"""
         category_norm = category.strip().lower()
-        if category_norm not in CATEGORY_EXTENSIONS:
+        uncategorized = category_norm == "other"
+        if not uncategorized and category_norm not in CATEGORY_EXTENSIONS:
             raise FileServiceError(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="category 参数非法，仅支持 image/document/video/audio",
+                detail="category 参数非法，仅支持 image/document/video/audio/other",
             )
 
-        ext_norm = ext.strip().lower() if ext is not None else None
-        known_exts = CATEGORY_EXTENSIONS[category_norm]
-
-        if ext_norm and ext_norm != "other" and ext_norm not in known_exts:
-            return FileByCategoryData(files=[])
+        ext_norm = (ext or "").strip().lower().lstrip(".")
+        extensions = ALL_KNOWN_EXTENSIONS if uncategorized else CATEGORY_EXTENSIONS[category_norm]
+        if ext_norm == "other":
+            if not uncategorized:
+                extensions = SECONDARY_EXTENSIONS[category_norm]
+            ext_norm = ""
 
         nodes = await self.repository.list_user_files_by_category(
             db,
             user_id=current_user.id,
-            known_exts=known_exts,
-            ext=ext_norm,
+            extensions=extensions,
+            exclude_extensions=uncategorized,
+            ext=ext_norm or None,
         )
 
         def _fmt_iso(dt: datetime | None) -> str:
@@ -269,7 +273,16 @@ class CoreFileService:
             if parent_node is None:
                 raise ParentFolderNotFoundError()
 
-        minio_obj_key = await self.repository.get_minio_obj_key_by_hash(db, file_hash=file_hash)
+        digest = await run_in_threadpool(file_digest, file.file, "sha256")
+        if digest.hexdigest() != file_hash.lower():
+            raise FileServiceError(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="文件内容与 SHA-256 校验值不一致",
+            )
+        file_hash = digest.hexdigest()
+        minio_obj_key = await self.repository.get_reusable_object_key(
+            db, user_id=current_user.id, file_hash=file_hash, size=file_size
+        )
 
         if minio_obj_key is None:
             file_suffix = Path(file.filename or "").suffix.lower()

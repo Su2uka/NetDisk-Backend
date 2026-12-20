@@ -8,10 +8,8 @@ from pydantic import BaseModel
 class Token(BaseModel):
     """登录成功后的令牌结构。"""
 
-    # 访问令牌字符串
     access_token: str
     # 鉴权协议要求该字段固定为 bearer
-    access_token: str
     token_type: Literal["bearer"]
     refresh_token: str | None = None
     expires_in: int | None = None
